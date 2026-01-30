@@ -1,6 +1,57 @@
 <?php
 
-//wget http://files.virtualizor.com/install.sh; chmod 0755 install.sh; ./install.sh email=alons@softaculous.com noos=1
+/**
+ * Virtualizor Installer Component
+ * Refactored and Modernized
+ */
+
+// Configuration
+$VIRT_FILES_REPO = 'http://files.virtualizor.com';
+$SOFT_MIRROR = 'http://mirror.softaculous.com/virtualizor';
+$LOG_FILE = '/root/virtualizor.log';
+
+// Compatibility Wrapper for MySQL (deprecated in PHP 7)
+if (!function_exists('mysql_connect')) {
+    $GLOBALS['mysql_last_conn'] = null;
+
+    function mysql_connect($host, $user, $pass, $new_link = false) {
+        $GLOBALS['mysql_last_conn'] = mysqli_connect($host, $user, $pass);
+        return $GLOBALS['mysql_last_conn'];
+    }
+    function mysql_select_db($db, $conn = null) {
+        $conn = $conn ?: $GLOBALS['mysql_last_conn'];
+        return mysqli_select_db($conn, $db);
+    }
+    function mysql_query($query, $conn = null) {
+        $conn = $conn ?: $GLOBALS['mysql_last_conn'];
+        return mysqli_query($conn, $query);
+    }
+    function mysql_fetch_assoc($result) {
+        return mysqli_fetch_assoc($result);
+    }
+    function mysql_fetch_array($result, $result_type = MYSQLI_BOTH) {
+        return mysqli_fetch_array($result, $result_type);
+    }
+    function mysql_num_rows($result) {
+        return mysqli_num_rows($result);
+    }
+    function mysql_insert_id($conn = null) {
+        $conn = $conn ?: $GLOBALS['mysql_last_conn'];
+        return mysqli_insert_id($conn);
+    }
+    function mysql_real_escape_string($unescaped_string, $conn = null) {
+        $conn = $conn ?: $GLOBALS['mysql_last_conn'];
+        return mysqli_real_escape_string($conn, $unescaped_string);
+    }
+    function mysql_error($conn = null) {
+        $conn = $conn ?: $GLOBALS['mysql_last_conn'];
+        return mysqli_error($conn);
+    }
+    function mysql_close($conn = null) {
+        $conn = $conn ?: $GLOBALS['mysql_last_conn'];
+        return mysqli_close($conn);
+    }
+}
 
 $boot_file = '/etc/grub.conf';
 
@@ -89,11 +140,11 @@ function install_openvz(){
 		if($distro != 'ubuntu'){
 			shell_exec('wget -O /etc/yum.repos.d/openvz.repo http://download.openvz.org/openvz.repo >> '.$args['log'].' 2>&1');			
 		}else{
-			shell_exec('echo "deb http://mirror.softaculous.com/virtualizor/debian wheezy main" > /etc/apt/sources.list.d/virtualizor.list 2>&1');
+			shell_exec('echo "deb ' . $SOFT_MIRROR . '/debian wheezy main" > /etc/apt/sources.list.d/virtualizor.list 2>&1');
 			shell_exec('echo "deb http://download.openvz.org/debian wheezy main" > /etc/apt/sources.list.d/openvz-rhel6.list 2>&1');
 			
 			exec('mkdir -p /tmp/keys 2>/dev/null');
-			shell_exec('wget -O /tmp/keys/virtualizor.key http://mirror.softaculous.com/virtualizor/debian/virtualizor.key >> '.$args['log'].' 2>&1');
+			shell_exec('wget -O /tmp/keys/virtualizor.key ' . $SOFT_MIRROR . '/debian/virtualizor.key >> '.$args['log'].' 2>&1');
 			
 			shell_exec('wget -O /tmp/keys/archive.key http://ftp.openvz.org/debian/archive.key >> '.$args['log'].' 2>&1');
 			
@@ -157,13 +208,13 @@ function install_openvz(){
 		}
 		
 		// Save the vz.conf
-		save_web_file('http://files.virtualizor.com/vz.conf', '/etc/vz/vz.conf');
+		save_web_file($VIRT_FILES_REPO . '/vz.conf', '/etc/vz/vz.conf');
 		
 		// The IP Conntrack stuff
 		shell_exec('echo options ip_conntrack ip_conntrack_enable_ve0=1 >> /etc/modprobe.conf');
 		
 		// The sysctl.conf
-		save_web_file('http://files.virtualizor.com/sysctl.conf', '/etc/sysctl.conf');
+		save_web_file($VIRT_FILES_REPO . '/sysctl.conf', '/etc/sysctl.conf');
 		
 		// Flushes IPv6 tables
 		vexec('/sbin/ip6tables -F');
@@ -397,10 +448,10 @@ function install_xen(){
 			shell_exec('mkdir -p '.$image_dir.' >> '.$args['log'].' 2>&1');
 		
 			// Download the kernel from Centos 
-			shell_exec('wget -O '.$image_dir.'/vmlinuz-2.6.18-348.12.1.el5xen http://mirror.softaculous.com/virtualizor/xenkernel/vmlinuz-2.6.18-348.12.1.el5xen >> '.$args['log'].' 2>&1');
+			shell_exec('wget -O '.$image_dir.'/vmlinuz-2.6.18-348.12.1.el5xen ' . $SOFT_MIRROR . '/xenkernel/vmlinuz-2.6.18-348.12.1.el5xen >> '.$args['log'].' 2>&1');
 			
 			// Download the image file
-			shell_exec('wget -O '.$image_dir.'/initrd-virtualizor.img http://mirror.softaculous.com/virtualizor/xenkernel/initrd-virtualizor.img >> '.$args['log'].' 2>&1');
+			shell_exec('wget -O '.$image_dir.'/initrd-virtualizor.img ' . $SOFT_MIRROR . '/xenkernel/initrd-virtualizor.img >> '.$args['log'].' 2>&1');
 			@chmod($image_dir.'/initrd-virtualizor.img', 0600);
 			
 			
@@ -819,7 +870,7 @@ function install_xcp(){
 		mkdir('/usr/local/virtualizor-bin/xcp', 0755, true);
 	}
 	
-	shell_exec('wget -O /usr/local/virtualizor-bin/xcp/vhd-util.tgz http://mirror.softaculous.com/virtualizor/vhd-util.tgz >> '.$args['log'].' 2>&1');
+	shell_exec('wget -O /usr/local/virtualizor-bin/xcp/vhd-util.tgz ' . $SOFT_MIRROR . '/vhd-util.tgz >> '.$args['log'].' 2>&1');
 	
 	shell_exec('cd /usr/local/virtualizor-bin/xcp/ && tar -zxvf vhd-util.tgz >> '.$args['log'].' 2>&1');
 	
@@ -889,7 +940,7 @@ function install_lxc(){
 	// Download LXCFS and untar it
 	@shell_exec('mkdir /usr/local/virtualizor-bin >> '.$args['log'].' 2>&1');
 	@shell_exec('mkdir -p /usr/local/virtualizor-bin/var/lib/lxcfs/ >> '.$args['log'].' 2>&1');
-	@shell_exec('wget http://files.virtualizor.com/lxcfsCompiled.tar.gz -P /usr/local/virtualizor/ >> '.$args['log'].' 2>&1');
+	@shell_exec('wget ' . $VIRT_FILES_REPO . '/lxcfsCompiled.tar.gz -P /usr/local/virtualizor/ >> '.$args['log'].' 2>&1');
 	@shell_exec('tar -xvzf /usr/local/virtualizor/lxcfsCompiled.tar.gz -C /usr/local/virtualizor-bin/ >> '.$args['log'].' 2>&1');
 	@shell_exec('rm -rf /usr/local/virtualizor/lxcfsCompiled.tar.gz >> '.$args['log'].' 2>&1');
 	
@@ -1099,7 +1150,7 @@ function new_sfdisk(){
 	shell_exec('mv /sbin/sfdisk /sbin/sfdisk_new >> '.$args['log'].' 2>&1');
 	
 	// Download and save our sfdisk
-	shell_exec('wget -O /sbin/sfdisk http://files.virtualizor.com/utility/sfdisk >> '.$args['log'].' 2>&1');
+	shell_exec('wget -O /sbin/sfdisk ' . $VIRT_FILES_REPO . '/utility/sfdisk >> '.$args['log'].' 2>&1');
 	
 	@chmod('/sbin/sfdisk', 0755);
 }
@@ -1170,7 +1221,7 @@ function install_common_packages(){
 			$throttlearch = 'i386';
 		}
 		
-		shell_exec('wget http://mirror.softaculous.com/virtualizor/debian/pool/main/throttle_1.2-5_'.$throttlearch.'.deb >> '.$args['log'].' 2>&1');
+		shell_exec('wget ' . $SOFT_MIRROR . '/debian/pool/main/throttle_1.2-5_'.$throttlearch.'.deb >> '.$args['log'].' 2>&1');
 		
 		shell_exec('dpkg -i throttle_1.2-5_'.$throttlearch.'.deb >> '.$args['log'].' 2>&1');
 	}else{
@@ -1311,7 +1362,7 @@ if(preg_match('/release 7/is', $release) && (!preg_match('/kvm/is', $args['kerne
 }
 
 // Download the Package
-shell_exec('cd /root; wget -O 2.7.9.zip "http://files.virtualizor.com/2.7.9.zip" >> '.$args['log'].' 2>&1');
+shell_exec('cd /root; wget -O 2.7.9.zip "' . $VIRT_FILES_REPO . '/2.7.9.zip" >> '.$args['log'].' 2>&1');
 
 // Unzip the Package
 shell_exec('cd /root; unzip -o 2.7.9.zip -d /usr/local/virtualizor >> '.$args['log'].' 2>&1');
