@@ -1,251 +1,160 @@
-#!/bin/bash
+#!/usr/bin/env bash
+
+# Virtualizor Installer
+# Modernized and Refactored
+
+set -o pipefail
+
+# Configuration
+FILEREPO="https://raw.githubusercontent.com/janovas/Virtualizor/master"
+LOG="/root/virtualizor.log"
+EMPS_PATH="/usr/local/emps"
+VIRT_PATH="/usr/local/virtualizor"
+
+# Functions
+log_msg() {
+    local msg="$1"
+    echo "$msg"
+    echo "$(date '+%Y-%m-%d %H:%M:%S') - $msg" >> "$LOG"
+}
+
+error_exit() {
+    log_msg "ERROR: $1"
+    exit 1
+}
+
+# Clear screen
 clear
 
-setenforce 0 >> /dev/null 2>&1
+# Disable SELinux temporarily if possible
+if command -v setenforce &>/dev/null; then
+    setenforce 0 &>/dev/null
+fi
 
-# Flush the IP Tables
-#iptables -F >> /dev/null 2>&1
-#iptables -P INPUT ACCEPT >> /dev/null 2>&1
+log_msg "-----------------------------------------------"
+log_msg " Welcome to Softaculous Virtualizor Installer"
+log_msg "-----------------------------------------------"
 
-#FILEREPO=http://files.virtualizor.com
-FILEREPO=https://raw.githubusercontent.com/janovas/Virtualizor/master
-LOG=/root/virtualizor.log
-
-#----------------------------------
-# Detecting the Architecture
-#----------------------------------
-if ([ `uname -i` == x86_64 ] || [ `uname -m` == x86_64 ]); then
-	ARCH=64
+# Detect Architecture
+ARCH=$(uname -m)
+if [[ "$ARCH" == "x86_64" ]]; then
+    ARCH_VAL=64
 else
-	ARCH=32
+    ARCH_VAL=32
 fi
 
-echo "-----------------------------------------------"
-echo " Welcome to Softaculous Virtualizor Installer"
-echo "-----------------------------------------------"
-echo " "
-
-
-#----------------------------------
-# Some checks before we proceed
-#----------------------------------
-
-# Gets Distro type.
-if [ -d /etc/pve ]; then
-	OS=Proxmox
-	REL=$(/usr/bin/pveversion)
-elif [ -f /etc/debian_version ]; then	
-	OS_ACTUAL=$(lsb_release -i | cut -f2)
-	OS=Ubuntu
-	REL=$(cat /etc/issue)
-elif [ -f /etc/redhat-release ]; then
-	OS=redhat 
-	REL=$(cat /etc/redhat-release)
+# Detect OS
+if [[ -d /etc/pve ]]; then
+    OS_ID="proxmox"
+    OS_VER=$(cat /etc/debian_version 2>/dev/null)
+elif [[ -f /etc/os-release ]]; then
+    . /etc/os-release
+    OS_ID=$ID
+    OS_VER=$VERSION_ID
+elif [[ -f /etc/redhat-release ]]; then
+    OS_ID="centos" # Assume centos-like
 else
-	OS=$(uname -s)
-	REL=$(uname -r)
+    OS_ID=$(uname -s | tr '[:upper:]' '[:lower:]')
 fi
 
+log_msg "Detected OS: $OS_ID $OS_VER"
 
-if [ "$OS" = Ubuntu ] ; then
-
-	# We dont need to check for Debian
-	if [ "$OS_ACTUAL" = Ubuntu ] ; then
-	
-		VER=$(lsb_release -r | cut -f2)
-		
-		if  [ "$VER" != "12.04" -a "$VER" != "14.04" -a "$VER" != "16.04" ]; then
-			echo "Softaculous Virtualizor only supports Ubuntu 12.04 LTS, Ubuntu 14.04 LTS and Ubuntu 16.04 LTS"
-			echo "Exiting installer"
-			exit 1;
-		fi
-
-		if ! [ -f /etc/default/grub ] ; then
-			echo "Softaculous Virtualizor only supports GRUB 2 for Ubuntu based server"
-			echo "Follow the Below guide to upgrade to grub2 :-"
-			echo "https://help.ubuntu.com/community/Grub2/Upgrading"
-			echo "Exiting installer"
-			exit 1;
-		fi
-		
-	fi
-	
+# Basic checks
+if [[ -d /usr/local/webuzo ]]; then
+    error_exit "Server has Webuzo installed. Virtualizor cannot be installed."
 fi
 
-theos="$(echo $REL | egrep -i '(cent|Scie|Red|Ubuntu|xen|Virtuozzo|pve-manager|Debian)' )"
-
-if [ "$?" -ne "0" ]; then
-	echo "Softaculous Virtualizor can be installed only on CentOS, Redhat, Scientific Linux, Ubuntu, XenServer, Virtuozzo and Proxmox"
-	echo "Exiting installer"
-	exit 1;
+if [[ -d "$VIRT_PATH" ]]; then
+    echo "An existing installation of Virtualizor has been detected!"
+    echo "Continuing will result in data loss."
+    read -p "Do you want to continue? [y/N]: " over_ride_install
+    if [[ ! "$over_ride_install" =~ ^[Yy]$ ]]; then
+        log_msg "Exiting Installer"
+        exit 0
+    fi
 fi
 
-# Is Webuzo installed ?
-if [ -d /usr/local/webuzo ]; then
-	echo "Server has webuzo installed. Virtualizor can not be installed."
-	echo "Exiting installer"
-	exit 1;
+# Install dependencies based on OS
+case "$OS_ID" in
+    ubuntu|debian|proxmox)
+        log_msg "1) Installing Libraries and Dependencies for $OS_ID"
+        apt-get update -y >> "$LOG" 2>&1
+        if [[ "$OS_ID" == "proxmox" ]]; then
+            apt-get install -y kpartx gcc openssl unzip make e2fsprogs gperf genisoimage flex bison pkg-config libpcre3-dev libreadline-dev libxml2-dev ocaml libselinux1-dev libsepol1-dev libfuse-dev libyajl-dev libmagic-dev wget curl >> "$LOG" 2>&1
+        else
+            apt-get install -y kpartx gcc openssl unzip sendmail make cron fuse e2fsprogs wget curl >> "$LOG" 2>&1
+        fi
+        ;;
+    centos|rhel|almalinux|rocky)
+        log_msg "1) Installing Libraries and Dependencies for $OS_ID"
+        # Enable repo for CentOS
+        if [[ -f /usr/bin/yum ]]; then
+            wget http://mirror.softaculous.com/virtualizor/virtualizor.repo -O /etc/yum.repos.d/virtualizor.repo >> "$LOG" 2>&1
+            wget http://mirror.softaculous.com/virtualizor/extra/virtualizor-extra.repo -O /etc/yum.repos.d/virtualizor-extra.repo >> "$LOG" 2>&1
+            yum -y install e4fsprogs sendmail gcc gcc-c++ openssl unzip apr make vixie-cron crontabs fuse kpartx iputils wget curl >> "$LOG" 2>&1
+        else
+            error_exit "YUM/DNF not found."
+        fi
+        ;;
+    *)
+        log_msg "Warning: Unsupported or undetected OS ($OS_ID). Attempting to continue..."
+        ;;
+esac
+
+# Install EMPS (PHP, MySQL, Nginx stack for Virtualizor)
+log_msg "2) Installing PHP, MySQL and Web Server (EMPS)"
+
+# Stop and cleanup existing EMPS
+if [[ -d "$EMPS_PATH" ]]; then
+    [[ -f "$EMPS_PATH/bin/mysqlctl" ]] && "$EMPS_PATH/bin/mysqlctl" stop >> "$LOG" 2>&1
+    [[ -f "$EMPS_PATH/bin/nginxctl" ]] && "$EMPS_PATH/bin/nginxctl" stop >> "$LOG" 2>&1
+    [[ -f "$EMPS_PATH/bin/fpmctl" ]] && "$EMPS_PATH/bin/fpmctl" stop >> "$LOG" 2>&1
+    rm -rf "$EMPS_PATH" >> "$LOG" 2>&1
 fi
 
-#----------------------------------
-# Is there an existing Virtualizor
-#----------------------------------
-if [ -d /usr/local/virtualizor ]; then
+mkdir -p "$EMPS_PATH" "$VIRT_PATH" >> "$LOG" 2>&1
 
-	echo "An existing installation of Virtualizor has been detected !"
-	echo "If you continue to install Virtualizor, the existing installation"
-	echo "and all its Data will be lost"
-	echo -n "Do you want to continue installing ? [y/N]"
-	
-	read over_ride_install
+wget -N -O "$VIRT_PATH/EMPS.tar.gz" "http://files.softaculous.com/emps.php?arch=$ARCH_VAL" >> "$LOG" 2>&1 || error_exit "Failed to download EMPS"
+tar -xvzf "$VIRT_PATH/EMPS.tar.gz" -C "$EMPS_PATH" >> "$LOG" 2>&1
+rm -f "$VIRT_PATH/EMPS.tar.gz"
 
-	if ([ "$over_ride_install" == "N" ] || [ "$over_ride_install" == "n" ]); then	
-		echo "Exiting Installer"
-		exit;
-	fi
+# Download and run Virtualizor Installer
+log_msg "3) Downloading and Installing Virtualizor"
+wget -O "$VIRT_PATH/install.php" "$FILEREPO/install.inc" >> "$LOG" 2>&1 || error_exit "Failed to download installer"
 
+# Run the PHP installer
+"$EMPS_PATH/bin/php" -d zend_extension="$EMPS_PATH/lib/php/ioncube_loader_lin_5.3.so" "$VIRT_PATH/install.php" "$@"
+installer_ret=$?
+
+rm -f "$VIRT_PATH/install.php"
+
+if [[ "$installer_ret" != "8" ]]; then
+    error_exit "Virtualizor installation failed with code $installer_ret. Check $LOG"
 fi
 
-#----------------------------------
-# Enabling Virtualizor repo
-#----------------------------------
-if [ "$OS" = redhat ] ; then
-
-	# Is yum there ?
-	if ! [ -f /usr/bin/yum ] ; then
-		echo "YUM wasnt found on the system. Please install YUM !"
-		echo "Exiting installer"
-		exit 1;
-	fi
-	
-	wget http://mirror.softaculous.com/virtualizor/virtualizor.repo -O /etc/yum.repos.d/virtualizor.repo >> $LOG 2>&1
-	
-	wget http://mirror.softaculous.com/virtualizor/extra/virtualizor-extra.repo -O /etc/yum.repos.d/virtualizor-extra.repo >> $LOG 2>&1
-
+# Start services
+log_msg "Starting Virtualizor Services"
+if [[ -f /etc/init.d/virtualizor ]]; then
+    /etc/init.d/virtualizor restart >> "$LOG" 2>&1
 fi
 
-#----------------------------------
-# Install some LIBRARIES
-#----------------------------------
-echo "1) Installing Libraries and Dependencies"
+# Get IP
+ip=$(curl -s http://softaculous.com/ip.php || wget -qO- http://softaculous.com/ip.php)
 
-echo "1) Installing Libraries and Dependencies" >> $LOG 2>&1
+log_msg "-------------------------------------"
+log_msg " Installation Completed "
+log_msg "-------------------------------------"
+log_msg "Congratulations, Virtualizor has been successfully installed"
 
-if [ "$OS" = redhat  ] ; then
-	yum -y --enablerepo=updates update glibc libstdc++ >> $LOG 2>&1
-	yum -y --enablerepo=base --skip-broken install e4fsprogs sendmail gcc gcc-c++ openssl unzip apr make vixie-cron crontabs fuse kpartx iputils >> $LOG 2>&1
-	yum -y --enablerepo=base --skip-broken install postfix >> $LOG 2>&1
-	yum -y --enablerepo=updates update e2fsprogs >> $LOG 2>&1
-elif [ "$OS" = Ubuntu  ] ; then
-	
-	if [ "$OS_ACTUAL" = Ubuntu  ] ; then
-		apt-get update -y >> $LOG 2>&1
-		apt-get install -y kpartx gcc openssl unzip sendmail make cron fuse e2fsprogs >> $LOG 2>&1
-	else
-		apt-get update -y >> $LOG 2>&1
-		apt-get install -y kpartx gcc unzip make cron fuse e2fsprogs >> $LOG 2>&1
-		apt-get install -y sendmail >> $LOG 2>&1
-	fi
-	
-elif [ "$OS" = Proxmox  ] ; then
-	apt-get update -y >> $LOG 2>&1
-	
-	if [ `echo $REL | grep -c "pve-manager/4" ` -gt 0 ] || [ `echo $REL | grep -c "pve-manager/5" ` -gt 0 ] ; then
-        	apt-get install -y kpartx gcc openssl unzip make e2fsprogs gperf genisoimage flex bison pkg-config libpcre3-dev libreadline-dev libxml2-dev ocaml libselinux1-dev libsepol1-dev libfuse-dev libyajl-dev libmagic-dev >> $LOG 2>&1		
-	else
-        	apt-get install -y kpartx gcc openssl unzip make e2fsprogs gperf genisoimage flex bison pkg-config libpcre3-dev libreadline-dev libxml2-dev ocaml libselinux1-dev libsepol1-dev libyajl-dev libmagic-dev >> $LOG 2>&1
-		wget http://download.proxmox.com/debian/dists/wheezy/pve-no-subscription/binary-amd64/libfuse-dev_2.9.2-4_amd64.deb >> $LOG 2>&1
-		dpkg -i libfuse-dev_2.9.2-4_amd64.deb >> $LOG 2>&1
-	fi
-	
+# Show API details
+"$EMPS_PATH/bin/php" -r 'define("VIRTUALIZOR", 1); include("/usr/local/virtualizor/universal.php"); echo "API KEY : ".$globals["key"]."\nAPI Password : ".$globals["pass"]."\n";'
+
+log_msg "Admin Panel URL: https://$ip:4085/ or http://$ip:4084/"
+
+read -p "Do you want to reboot now? [y/N]: " rebBOOT
+if [[ "$rebBOOT" =~ ^[Yy]$ ]]; then
+    log_msg "System is restarting..."
+    reboot
 fi
 
-
-
-
-#----------------------------------
-# Install PHP, MySQL, Web Server
-#----------------------------------
-echo "2) Installing PHP, MySQL and Web Server"
-
-# Stop all the services of EMPS if they were there.
-/usr/local/emps/bin/mysqlctl stop >> $LOG 2>&1
-/usr/local/emps/bin/nginxctl stop >> $LOG 2>&1
-/usr/local/emps/bin/fpmctl stop >> $LOG 2>&1
-
-# Remove the EMPS package
-rm -rf /usr/local/emps/ >> $LOG 2>&1
-
-# The necessary folders
-mkdir /usr/local/emps >> $LOG 2>&1
-mkdir /usr/local/virtualizor >> $LOG 2>&1
-
-echo "1) Installing PHP, MySQL and Web Server" >> $LOG 2>&1
-wget -N -O /usr/local/virtualizor/EMPS.tar.gz "http://files.softaculous.com/emps.php?arch=$ARCH" >> $LOG 2>&1
-
-# Extract EMPS
-tar -xvzf /usr/local/virtualizor/EMPS.tar.gz -C /usr/local/emps >> $LOG 2>&1
-rm -rf /usr/local/virtualizor/EMPS.tar.gz >> $LOG 2>&1
-
-#----------------------------------
-# Download and Install Virtualizor
-#----------------------------------
-echo "3) Downloading and Installing Virtualizor"
-echo "3) Downloading and Installing Virtualizor" >> $LOG 2>&1
-
-# Get our installer
-wget -O /usr/local/virtualizor/install.php $FILEREPO/install.inc >> $LOG 2>&1
-#echo "copying install file"
-#mv install.inc /usr/local/virtualizor/install.php
-
-# Run our installer
-/usr/local/emps/bin/php -d zend_extension=/usr/local/emps/lib/php/ioncube_loader_lin_5.3.so /usr/local/virtualizor/install.php $*
-phpret=$?
-rm -rf /usr/local/virtualizor/install.php >> $LOG 2>&1
-rm -rf /usr/local/virtualizor/upgrade.php >> $LOG 2>&1
-
-# Was there an error
-if ! [ $phpret == "8" ]; then
-	echo " "
-	echo "ERROR :"
-	echo "There was an error while installing Virtualizor"
-	echo "Please check /root/virtualizor.log for errors"
-	echo "Exiting Installer"	
- 	exit 1;
-fi
-
-#----------------------------------
-# Starting Virtualizor Services
-#----------------------------------
-echo "Starting Virtualizor Services" >> $LOG 2>&1
-/etc/init.d/virtualizor restart >> $LOG 2>&1
-
-wget -O /tmp/ip.php http://softaculous.com/ip.php >> $LOG 2>&1 
-ip=$(cat /tmp/ip.php)
-rm -rf /tmp/ip.php
-
-echo " "
-echo "-------------------------------------"
-echo " Installation Completed "
-echo "-------------------------------------"
-echo "Congratulations, Virtualizor has been successfully installed"
-echo " "
-/usr/local/emps/bin/php -r 'define("VIRTUALIZOR", 1); include("/usr/local/virtualizor/universal.php"); echo "API KEY : ".$globals["key"]."\nAPI Password : ".$globals["pass"];'
-echo " "
-echo " "
-echo "You can login to the Virtualizor Admin Panel"
-echo "using your ROOT details at the following URL :"
-echo "https://$ip:4085/"
-echo "OR"
-echo "http://$ip:4084/"
-echo " "
-echo "You will need to reboot this machine to load the correct kernel"
-echo -n "Do you want to reboot now ? [y/N]"
-read rebBOOT
-
-echo "Thank you for choosing Softaculous Virtualizor !"
-
-if ([ "$rebBOOT" == "Y" ] || [ "$rebBOOT" == "y" ]); then	
-	echo "The system is now being RESTARTED"
-	reboot;
-fi
+log_msg "Thank you for choosing Virtualizor!"
